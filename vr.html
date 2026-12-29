@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Neon rush</title>
+<style>
+html,body{height:100%;margin:0;overflow:hidden;background:#0a0016;color:#fff;font-family:system-ui,sans-serif}
+canvas{position:fixed;inset:0}
+#start,#hud{position:fixed;left:0;right:0;bottom:0;padding:16px;text-align:center;z-index:2}
+#hud{display:none}
+button{font:inherit;font-size:18px;padding:12px 20px;margin:6px;border:0;border-radius:8px;background:#2ff3ff;color:#001b1f}
+</style></head><body>
+<div id="start"><p id="msg">Clear a space first. Walk slowly, and stop if the screen turns red.</p>
+<button data-m="normal">Normal</button><button data-m="headset">Headset</button></div>
+<div id="hud"><button id="swap">Switch mode</button><button id="again">Restart</button></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const $=s=>document.querySelector(s), FLOOR=-1.4;
+const R=new THREE.WebGLRenderer({antialias:true});R.setSize(innerWidth,innerHeight);R.autoClear=false;document.body.appendChild(R.domElement);
+const scene=new THREE.Scene();scene.fog=new THREE.FogExp2(0x0a0016,.028);
+const cam=new THREE.PerspectiveCamera(80,1,.05,200);cam.matrixAutoUpdate=false;
+const COL=[0x2ff3ff,0xff2bd6,0xb6ff3a,0xffb020];
+const flat=c=>new THREE.MeshBasicMaterial({color:c});
+const edges=(geo,c)=>new THREE.LineSegments(new THREE.EdgesGeometry(geo),new THREE.LineBasicMaterial({color:c}));
+const add=(o,x,y,z,parent=scene)=>{o.position.set(x,y,z);parent.add(o);return o};
+
+// world
+add(new THREE.GridHelper(120,80,0xff2bd6,0x2ff3ff),0,FLOOR,0);
+for(let i=0;i<70;i++){const h=2+Math.random()*9,a=Math.random()*6.283,r=10+Math.random()*35;
+  add(edges(new THREE.BoxGeometry(1.2,h,1.2),COL[i%4]),Math.cos(a)*r,FLOOR+h/2,Math.sin(a)*r)}
+for(let i=0;i<5;i++)add(new THREE.Mesh(new THREE.TorusGeometry(3,.05,8,48),flat(COL[i%4])),0,1,-8-i*8);
+const stars=[];for(let i=0;i<1500;i++)stars.push((Math.random()-.5)*150,Math.random()*60,(Math.random()-.5)*150);
+const sg=new THREE.BufferGeometry();sg.setAttribute('position',new THREE.Float32BufferAttribute(stars,3));
+scene.add(new THREE.Points(sg,new THREE.PointsMaterial({color:0xffffff,size:.15})));
+add(new THREE.Mesh(new THREE.TorusGeometry(1.3,.02,6,64),flat(0xffb020)),0,FLOOR+.02,0).rotation.x=Math.PI/2;
+
+// floating countdown
+const cv=document.createElement('canvas');cv.width=512;cv.height=256;const g=cv.getContext('2d');
+const tex=new THREE.CanvasTexture(cv);tex.minFilter=THREE.LinearFilter;
+const sign=new THREE.Mesh(new THREE.PlaneGeometry(2,1),new THREE.MeshBasicMaterial({map:tex,transparent:true,fog:false,depthTest:false}));
+sign.renderOrder=9;scene.add(sign);
+let shown;
+function say(t){if(t===shown)return;shown=t;g.clearRect(0,0,512,256);
+  g.font='bold '+(t.length>3?88:190)+'px system-ui,sans-serif';g.textAlign='center';g.textBaseline='middle';
+  g.shadowColor='#2ff3ff';g.shadowBlur=30;g.fillStyle='#fff';g.fillText(t,256,132);tex.needsUpdate=true}
+
+// the beast
+const beast=new THREE.Group();scene.add(beast);
+const core=new THREE.IcosahedronGeometry(1,0);
+beast.add(new THREE.Mesh(core,flat(0x22001a)),edges(core,0xff2bd6));
+for(let i=0;i<24;i++){const y=1-(i+.5)/12,r=Math.sqrt(1-y*y),a=i*2.4,d=new THREE.Vector3(Math.cos(a)*r,y,Math.sin(a)*r);
+  if(d.z>.55)continue;
+  const s=add(new THREE.Mesh(new THREE.ConeGeometry(.14,.9,5),flat(COL[1+i%3])),d.x*1.2,d.y*1.2,d.z*1.2,beast);
+  s.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),d)}
+add(new THREE.Mesh(new THREE.SphereGeometry(.4,20,14),flat(0xffe14d)),0,0,.75,beast);
+add(new THREE.Mesh(new THREE.SphereGeometry(.14,12,10),flat(0x100008)),0,0,1.12,beast);
+
+// game
+let state,t0,hitAt,mode='normal',session=null,prev=performance.now();
+function reset(){state='count';t0=performance.now();beast.visible=false;sign.visible=true;sign.position.set(0,.1,-3);sign.rotation.set(0,0,0)}
+reset();
+const base=new THREE.Matrix4(),shift=new THREE.Matrix4(),head=new THREE.Vector3();
+function update(now,dt){
+  if(state==='count'){const left=Math.ceil(20-(now-t0)/1000);say(String(Math.max(left,0)));
+    if(left<=0){state='rush';beast.visible=true;beast.position.set(0,head.y,-45);say('INCOMING')}}
+  else if(state==='rush'){const d=head.clone().sub(beast.position),dist=d.length();
+    beast.position.add(d.normalize().multiplyScalar(Math.max(0,Math.min(dist-1.7,30*dt))));
+    beast.lookAt(head);beast.rotateZ(Math.sin(now/35)*.25);sign.visible=dist>20;
+    if(dist<1.75){state='hit';hitAt=now}}
+  else if(state==='hit'&&now-hitAt>900){state='done';beast.visible=false;sign.visible=true;
+    const f=new THREE.Vector3(0,0,-1).transformDirection(base);
+    sign.position.copy(head).addScaledVector(f,2.5);sign.lookAt(head);say('GOTCHA')}
+}
+function frame(w,h,proj){
+  const now=performance.now(),dt=Math.min((now-prev)/1000,.05);prev=now;
+  head.setFromMatrixPosition(base);
+  R.setClearColor(Math.hypot(head.x,head.z)>1.3?0x6a0000:0x0a0016,1);
+  update(now,dt);
+  R.setViewport(0,0,w,h);R.clear();
+  const eyes=mode==='headset'?[-.032,.032]:[0];
+  eyes.forEach((x,i)=>{const vw=w/eyes.length;R.setViewport(i*vw,0,vw,h);
+    cam.matrix.copy(base).multiply(shift.makeTranslation(x,0,0));cam.matrixWorldNeedsUpdate=true;
+    if(mode==='normal'&&proj)cam.projectionMatrix.fromArray(proj);
+    else{cam.aspect=vw/h;cam.updateProjectionMatrix()}
+    R.render(scene,cam)});
+}
+
+let canWalk=false;
+navigator.xr?.isSessionSupported('immersive-ar').then(ok=>{canWalk=ok;
+  if(!ok)$('#msg').textContent='This browser can\'t track walking. You can still look around.'});
+addEventListener('resize',()=>{if(!session)R.setSize(innerWidth,innerHeight)});
+$('#swap').onclick=()=>mode=mode==='normal'?'headset':'normal';
+$('#again').onclick=reset;
+
+async function go(){
+  $('#hud').style.display='block';
+  if(canWalk){
+    session=await navigator.xr.requestSession('immersive-ar',{optionalFeatures:['dom-overlay'],domOverlay:{root:$('#hud')}});
+    const gl=R.getContext();await gl.makeXRCompatible();
+    session.updateRenderState({baseLayer:new XRWebGLLayer(session,gl)});
+    const space=await session.requestReferenceSpace('local');
+    session.onend=()=>location.reload();
+    reset();
+    session.requestAnimationFrame(function tick(_,f){
+      session.requestAnimationFrame(tick);
+      const pose=f.getViewerPose(space);if(!pose)return;
+      const layer=session.renderState.baseLayer,v=pose.views[0];
+      R.setFramebuffer(layer.framebuffer);R.setRenderTarget(null);
+      base.fromArray(v.transform.matrix);
+      frame(layer.framebufferWidth,layer.framebufferHeight,v.projectionMatrix)});
+  }else{
+    await window.DeviceOrientationEvent?.requestPermission?.();
+    const q=new THREE.Quaternion(),q1=new THREE.Quaternion(-Math.SQRT1_2,0,0,Math.SQRT1_2),eu=new THREE.Euler(),z=new THREE.Vector3(0,0,1);
+    let a0=null;
+    addEventListener('deviceorientation',e=>{if(e.alpha==null)return;const r=Math.PI/180;a0??=e.alpha;
+      eu.set(e.beta*r,(e.alpha-a0)*r,-e.gamma*r,'YXZ');
+      q.setFromEuler(eu).multiply(q1).multiply(new THREE.Quaternion().setFromAxisAngle(z,-(screen.orientation?.angle||0)*r));
+      base.makeRotationFromQuaternion(q)});
+    reset();
+    (function loop(){frame(innerWidth,innerHeight);requestAnimationFrame(loop)})();
+  }
+}
+document.querySelectorAll('#start button').forEach(b=>b.onclick=()=>{
+  mode=b.dataset.m;$('#start').style.display='none';
+  go().catch(e=>{$('#start').style.display='block';$('#msg').textContent='Could not start: '+e.message})});
+</script></body></html>
